@@ -34,8 +34,8 @@ fn commit_info() -> CommitInfo {
     }
 }
 
-fn render(picker: &Picker<'_>) -> String {
-    let backend = TestBackend::new(80, 24);
+fn render(picker: &mut Picker<'_>, height: u16) -> String {
+    let backend = TestBackend::new(80, height);
     let mut terminal = Terminal::new(backend).unwrap();
     let commit = commit_info();
     let target = Target::new(
@@ -75,9 +75,9 @@ fn sanitizes_terminal_control_characters() {
 #[test]
 fn renders_the_default_picker() {
     let contributors = contributors();
-    let picker = Picker::new(&contributors);
+    let mut picker = Picker::new(&contributors);
 
-    insta::assert_snapshot!(render(&picker));
+    insta::assert_snapshot!(render(&mut picker, 24));
 }
 
 #[test]
@@ -89,7 +89,48 @@ fn renders_confirmation() {
     picker.toggle_selected();
     picker.view = View::Confirmation;
 
-    insta::assert_snapshot!(render(&picker));
+    insta::assert_snapshot!(render(&mut picker, 24));
+}
+
+#[test]
+fn scrolls_only_when_the_cursor_leaves_the_visible_rows() {
+    let contributors = contributors();
+    let mut picker = Picker::new(&contributors);
+    let height = 17; // Room for two contributor rows.
+
+    let first_page = render(&mut picker, height);
+    assert!(first_page.contains("› [ ] Alice Example"));
+    assert!(!first_page.contains("Carol Jones"));
+
+    picker.move_down();
+    picker.move_down();
+    picker.toggle_selected();
+    let second_page = render(&mut picker, height);
+    assert!(second_page.contains("› [x] Carol Jones"));
+    assert!(!second_page.contains("Alice Example"));
+
+    picker.move_up();
+    let same_page = render(&mut picker, height);
+    assert!(same_page.contains("› [ ] Bob Smith"));
+    assert!(same_page.contains("[x] Carol Jones"));
+    assert!(!same_page.contains("Alice Example"));
+
+    picker.move_up();
+    assert_eq!(render(&mut picker, height), first_page);
+}
+
+#[test]
+fn adjusts_the_visible_rows_when_the_terminal_resizes() {
+    let contributors = contributors();
+    let mut picker = Picker::new(&contributors);
+    picker.move_down();
+    picker.move_down();
+
+    assert!(!render(&mut picker, 7).contains("Carol Jones"));
+    assert!(render(&mut picker, 17).contains("› [ ] Carol Jones"));
+    let full_list = render(&mut picker, 24);
+    assert!(full_list.contains("Alice Example"));
+    assert!(full_list.contains("› [ ] Carol Jones"));
 }
 
 #[test]
