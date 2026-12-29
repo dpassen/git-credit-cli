@@ -32,13 +32,24 @@ pub(crate) fn consolidate_contributors(
             .or_default() += identity.commits;
     }
 
-    let mut groups: HashMap<String, ContributorGroup> = HashMap::new();
-    for ((name, email), commits) in identity_counts {
-        let identity = Contributor {
+    let identities = identity_counts
+        .into_iter()
+        .map(|((name, email), commits)| Contributor {
             name,
             email,
             commits,
-        };
+        });
+    let mut contributors = group_counted_identities(identities);
+    contributors.sort_by(contributor_order);
+    contributors
+}
+
+/// Group already-counted, distinct name/email pairs by ASCII case-insensitive email.
+pub(crate) fn group_counted_identities(
+    identities: impl IntoIterator<Item = Contributor>,
+) -> Vec<Contributor> {
+    let mut groups: HashMap<String, ContributorGroup> = HashMap::new();
+    for identity in identities {
         let normalized_email = identity.email.to_ascii_lowercase();
         match groups.entry(normalized_email) {
             Entry::Occupied(mut entry) => entry.get_mut().add(identity),
@@ -52,12 +63,10 @@ pub(crate) fn consolidate_contributors(
         }
     }
 
-    let mut contributors: Vec<_> = groups
+    groups
         .into_values()
         .map(|group| group.contributor)
-        .collect();
-    contributors.sort_by(contributor_order);
-    contributors
+        .collect()
 }
 
 impl ContributorGroup {
