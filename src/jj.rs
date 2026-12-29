@@ -7,7 +7,7 @@ use std::{
 
 use anyhow::{Context, bail};
 
-use crate::model::{CommitInfo, Contributor, consolidate_contributors};
+use crate::model::{CommitInfo, Contributor, group_counted_identities};
 
 const REVISION_TEMPLATE: &str = r#"commit_id ++ "\0" ++ change_id ++ "\0" ++ if(immutable, "true", "false") ++ "\0" ++ description ++ "\0" ++ author.name() ++ "\0" ++ author.email() ++ "\0""#;
 const CONTRIBUTORS_TEMPLATE: &str = r#"author.name() ++ "\0" ++ author.email() ++ "\0" ++ committer.name() ++ "\0" ++ committer.email() ++ "\0""#;
@@ -30,6 +30,12 @@ struct Revision {
     description: String,
     author_name: String,
     author_email: String,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct Identity<'a> {
+    name: &'a str,
+    email: &'a str,
 }
 
 #[derive(Default)]
@@ -188,44 +194,46 @@ fn parse_contributors_output(
     let (signatures, remainder) = fields.as_chunks::<4>();
     debug_assert!(remainder.is_empty());
 
-    let mut identities = Vec::new();
-    let mut participation: HashMap<String, Participation> = HashMap::new();
+    let mut identity_counts: HashMap<Identity<'_>, Participation> = HashMap::new();
     for [author_name, author_email, committer_name, committer_email] in signatures {
         let author = parse_identity(author_name, author_email)?;
         let committer = parse_identity(committer_name, committer_email)?;
-        let author_email = author
-            .as_ref()
-            .map(|identity| identity.email.to_ascii_lowercase());
 
         if let Some(author) = author
             && !author.email.eq_ignore_ascii_case(excluded_email)
         {
-            participation
-                .entry(author.email.to_ascii_lowercase())
-                .or_default()
-                .authored += 1;
-            identities.push(author);
+            identity_counts.entry(author).or_default().authored += 1;
         }
 
-        if let Some(committer) = committer {
-            let normalized_email = committer.email.to_ascii_lowercase();
-            if !committer.email.eq_ignore_ascii_case(excluded_email)
-                && author_email.as_ref() != Some(&normalized_email)
-            {
-                participation
-                    .entry(normalized_email)
-                    .or_default()
-                    .committed_only += 1;
-                identities.push(committer);
-            }
+        if let Some(committer) = committer
+            && !committer.email.eq_ignore_ascii_case(excluded_email)
+            && author.is_none_or(|author| !author.email.eq_ignore_ascii_case(committer.email))
+        {
+            identity_counts.entry(committer).or_default().committed_only += 1;
         }
     }
 
-    let mut contributors = consolidate_contributors(identities);
-    contributors.sort_by(|left, right| {
-        let left_participation = &participation[&left.email.to_ascii_lowercase()];
-        let right_participation = &participation[&right.email.to_ascii_lowercase()];
-
+    let mut participation: HashMap<String, Participation> = HashMap::new();
+    let identities = identity_counts.into_iter().map(|(identity, counts)| {
+        let totals = participation
+            .entry(identity.email.to_ascii_lowercase())
+            .or_default();
+        totals.authored += counts.authored;
+        totals.committed_only += counts.committed_only;
+        Contributor {
+            name: identity.name.to_owned(),
+            email: identity.email.to_owned(),
+            commits: counts.authored + counts.committed_only,
+        }
+    });
+    let mut ranked: Vec<_> = group_counted_identities(identities)
+        .into_iter()
+        .map(|contributor| {
+            let counts = &participation[&contributor.email.to_ascii_lowercase()];
+            (contributor, counts)
+        })
+        .collect();
+    ranked.sort_unstable_by(|(left, left_participation), (right, right_participation)| {
         // This is equivalent to sorting by authored + committed / (committed + 1),
         // without using floating-point arithmetic.
         right_participation
@@ -239,20 +247,20 @@ fn parse_contributors_output(
             .then_with(|| left.name.cmp(&right.name))
             .then_with(|| left.email.cmp(&right.email))
     });
-    Ok(contributors)
+    Ok(ranked
+        .into_iter()
+        .map(|(contributor, _)| contributor)
+        .collect())
 }
 
-fn parse_identity(name: &[u8], email: &[u8]) -> anyhow::Result<Option<Contributor>> {
+fn parse_identity<'a>(name: &'a [u8], email: &'a [u8]) -> anyhow::Result<Option<Identity<'a>>> {
     if name.is_empty() || email.is_empty() {
         return Ok(None);
     }
 
-    let name = String::from_utf8(name.to_owned()).context("jj returned invalid UTF-8")?;
-    let email = String::from_utf8(email.to_owned()).context("jj returned invalid UTF-8")?;
-    Ok(Some(Contributor {
-        name,
-        email,
-        commits: 1,
+    Ok(Some(Identity {
+        name: std::str::from_utf8(name).context("jj returned invalid UTF-8")?,
+        email: std::str::from_utf8(email).context("jj returned invalid UTF-8")?,
     }))
 }
 

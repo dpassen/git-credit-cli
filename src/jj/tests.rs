@@ -74,6 +74,38 @@ fn discovers_authors_and_committers_and_prioritizes_authorship() {
 }
 
 #[test]
+fn counts_repeated_identities_across_roles_and_groups_email_aliases() {
+    let output = b"\
+Zoe\0TEAM@example.com\0Ally\0team@example.com\0\
+Ally\0team@example.com\0Sam\0sam@example.com\0\
+Sam\0sam@example.com\0Zoe\0TEAM@example.com\0\
+Pat\0pat@example.com\0Zoe\0TEAM@example.com\0";
+
+    let contributors = parse_contributors_output(output, "").expect("contributors parse");
+
+    assert_eq!(
+        contributors,
+        vec![
+            Contributor {
+                name: "Zoe".to_owned(),
+                email: "TEAM@example.com".to_owned(),
+                commits: 4,
+            },
+            Contributor {
+                name: "Sam".to_owned(),
+                email: "sam@example.com".to_owned(),
+                commits: 2,
+            },
+            Contributor {
+                name: "Pat".to_owned(),
+                email: "pat@example.com".to_owned(),
+                commits: 1,
+            },
+        ]
+    );
+}
+
+#[test]
 fn rejects_the_root_commit_and_immutable_commits() {
     let mut target = revision("Description\n");
     target.commit_id = "0000000000000000000000000000000000000000".to_owned();
