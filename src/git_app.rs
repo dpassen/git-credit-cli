@@ -39,13 +39,13 @@ pub fn run(dir: &Path) -> anyhow::Result<()> {
 fn load_repository(dir: &Path) -> anyhow::Result<(Head, Vec<Contributor>, CommitInfo)> {
     let head = git::inspect_head(dir)?;
     git::ensure_safe_state(dir, &head.oid)?;
-    let contributors = git::discover_contributors(dir, &head.oid)?;
+    let commit = git::read_commit_info(dir, &head.oid)?;
+    let contributors = git::discover_contributors(dir, &commit.author_email)?;
 
     if contributors.is_empty() {
         bail!("no usable contributors found");
     }
 
-    let commit = git::read_commit_info(dir, &head.oid)?;
     Ok((head, contributors, commit))
 }
 
