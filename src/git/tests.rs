@@ -281,9 +281,13 @@ fn allows_unstaged_and_untracked_changes() {
 }
 
 #[test]
-fn rejects_in_progress_git_operations() {
+fn rejects_in_progress_git_operations_from_a_subdirectory() {
     let repo = init_repository();
     let oid = commit_file(repo.path());
+    let nested = repo.path().join("nested directory");
+    fs::create_dir(&nested).expect("subdirectory should be created");
+    ensure_safe_state(&nested, &oid).expect("a clean repository should be allowed");
+
     let markers = [
         ("MERGE_HEAD", false),
         ("rebase-merge", true),
@@ -307,8 +311,8 @@ fn rejects_in_progress_git_operations() {
             fs::write(&path, "operation state\n").expect("operation file should be written");
         }
 
-        let error = ensure_safe_state(repo.path(), &oid)
-            .expect_err("in-progress operation should be rejected");
+        let error = ensure_safe_state(&nested, &oid)
+            .expect_err("in-progress operation should be rejected from a subdirectory");
         assert_eq!(error.to_string(), "another Git operation is in progress");
 
         if is_directory {
@@ -317,6 +321,37 @@ fn rejects_in_progress_git_operations() {
             fs::remove_file(path).expect("operation file should be removed");
         }
     }
+}
+
+#[test]
+fn checks_operation_markers_in_the_linked_worktree_only() {
+    let repo = init_repository();
+    let oid = commit_file(repo.path());
+    let worktrees = tempfile::tempdir().expect("worktree parent directory should be created");
+    let linked = worktrees.path().join("linked worktree");
+    git(
+        repo.path(),
+        &[
+            "worktree",
+            "add",
+            "--quiet",
+            "-b",
+            "linked",
+            linked.to_str().expect("worktree path should be UTF-8"),
+        ],
+    );
+
+    fs::write(repo.path().join(".git/MERGE_HEAD"), format!("{oid}\n"))
+        .expect("main worktree marker should be written");
+    ensure_safe_state(&linked, &oid)
+        .expect("main worktree marker should not block linked worktree");
+
+    let linked_git_dir = PathBuf::from(git(&linked, &["rev-parse", "--absolute-git-dir"]));
+    fs::write(linked_git_dir.join("REVERT_HEAD"), format!("{oid}\n"))
+        .expect("linked worktree marker should be written");
+    let error = ensure_safe_state(&linked, &oid)
+        .expect_err("linked worktree marker should block linked worktree");
+    assert_eq!(error.to_string(), "another Git operation is in progress");
 }
 
 #[test]

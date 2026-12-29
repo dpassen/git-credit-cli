@@ -1,6 +1,6 @@
 use std::{
     io::Write,
-    path::{Path, PathBuf},
+    path::Path,
     process::{Command, Output, Stdio},
 };
 
@@ -99,19 +99,8 @@ pub fn ensure_head_unchanged(dir: &Path, expected: &Head) -> anyhow::Result<()> 
 }
 
 pub fn ensure_safe_state(dir: &Path, head_oid: &str) -> anyhow::Result<()> {
-    const OPERATION_MARKERS: [&str; 6] = [
-        "MERGE_HEAD",
-        "rebase-merge",
-        "rebase-apply",
-        "CHERRY_PICK_HEAD",
-        "REVERT_HEAD",
-        "sequencer",
-    ];
-
-    for marker in OPERATION_MARKERS {
-        if git_path(dir, marker)?.exists() {
-            bail!("another Git operation is in progress");
-        }
+    if has_operation_marker(dir)? {
+        bail!("another Git operation is in progress");
     }
 
     let output = Command::new("git")
@@ -136,18 +125,45 @@ pub fn ensure_safe_state(dir: &Path, head_oid: &str) -> anyhow::Result<()> {
     }
 }
 
-fn git_path(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
-    let path = PathBuf::from(git_stdout(
-        dir,
-        &["rev-parse", "--git-path", name],
-        "could not inspect Git operation state",
-    )?);
+fn has_operation_marker(dir: &Path) -> anyhow::Result<bool> {
+    const OPERATION_MARKERS: [&str; 6] = [
+        "MERGE_HEAD",
+        "rebase-merge",
+        "rebase-apply",
+        "CHERRY_PICK_HEAD",
+        "REVERT_HEAD",
+        "sequencer",
+    ];
+    const FAILURE: &str = "could not inspect Git operation state";
 
-    if path.is_absolute() {
-        Ok(path)
-    } else {
-        Ok(dir.join(path))
+    let mut args = vec!["rev-parse"];
+    for marker in OPERATION_MARKERS {
+        args.extend(["--git-path", marker]);
     }
+    let output = git_output(dir, &args, FAILURE)?;
+    let paths: Vec<_> = output.lines().collect();
+    if paths.len() == OPERATION_MARKERS.len()
+        && paths
+            .iter()
+            .zip(OPERATION_MARKERS)
+            .all(|(path, marker)| Path::new(path).file_name() == Some(marker.as_ref()))
+    {
+        return Ok(paths.iter().any(|path| dir.join(path).exists()));
+    }
+
+    // Paths are printed without quoting. If a path contains a newline,
+    // resolve markers individually so we don't mistake it for multiple paths.
+    for marker in OPERATION_MARKERS {
+        let output = git_output(dir, &["rev-parse", "--git-path", marker], FAILURE)?;
+        let path = output.trim_end_matches(['\r', '\n']);
+        if Path::new(path).file_name() != Some(marker.as_ref()) {
+            bail!("{FAILURE}: could not resolve {marker}");
+        }
+        if dir.join(path).exists() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn discover_contributors(dir: &Path, excluded_email: &str) -> anyhow::Result<Vec<Contributor>> {
