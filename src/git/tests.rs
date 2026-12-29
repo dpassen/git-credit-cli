@@ -124,10 +124,9 @@ fn discovers_contributors_by_commit_count() {
     commit_as(repo.path(), "Bob", "bob@example.com", "Two");
     commit_as(repo.path(), "Alice", "alice@example.com", "Three");
     commit_as(repo.path(), "Current Author", "current@example.com", "HEAD");
-    let head = inspect_head(repo.path()).expect("HEAD should be inspected");
 
-    let contributors =
-        discover_contributors(repo.path(), &head.oid).expect("contributors should be discovered");
+    let contributors = discover_contributors(repo.path(), "CURRENT@example.com")
+        .expect("contributors should be discovered");
 
     assert_eq!(
         contributors,
@@ -151,10 +150,9 @@ fn contributor_discovery_tolerates_non_utf8_identities() {
     let repo = init_repository();
     commit_with_non_utf8_identity_and_message(repo.path());
     commit_as(repo.path(), "Current Author", "current@example.com", "HEAD");
-    let head = inspect_head(repo.path()).expect("HEAD should be inspected");
 
-    let contributors =
-        discover_contributors(repo.path(), &head.oid).expect("contributors should be discovered");
+    let contributors = discover_contributors(repo.path(), "current@example.com")
+        .expect("contributors should be discovered");
 
     assert_eq!(
         contributors,
@@ -177,9 +175,8 @@ fn contributor_discovery_honors_mailmap() {
     )
     .expect("mailmap should be written");
 
-    let head = inspect_head(repo.path()).expect("HEAD should be inspected");
-    let contributors =
-        discover_contributors(repo.path(), &head.oid).expect("contributors should be discovered");
+    let contributors = discover_contributors(repo.path(), "current@example.com")
+        .expect("contributors should be discovered");
 
     assert_eq!(
         contributors,
@@ -198,10 +195,9 @@ fn contributor_discovery_groups_normalized_emails() {
     commit_as(repo.path(), "Alicia", "alice@example.com", "Two");
     commit_as(repo.path(), "Alicia", "alice@example.com", "Three");
     commit_as(repo.path(), "Current Author", "current@example.com", "HEAD");
-    let head = inspect_head(repo.path()).expect("HEAD should be inspected");
 
-    let contributors =
-        discover_contributors(repo.path(), &head.oid).expect("contributors should be discovered");
+    let contributors = discover_contributors(repo.path(), "current@example.com")
+        .expect("contributors should be discovered");
 
     assert_eq!(
         contributors,

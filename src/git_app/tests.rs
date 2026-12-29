@@ -1,8 +1,8 @@
-use std::{path::Path, process::Command};
+use std::{fs, path::Path, process::Command};
 
 use tempfile::TempDir;
 
-use super::amend_head_safely;
+use super::{amend_head_safely, load_repository};
 use crate::{git, model::Contributor};
 
 fn git(dir: &Path, args: &[&str]) {
@@ -38,6 +38,42 @@ fn repository_with_commit(message: &str) -> TempDir {
         ],
     );
     dir
+}
+
+#[test]
+fn excludes_the_mailmapped_head_author_from_the_picker() {
+    let repo = repository_with_commit("Initial commit");
+    git(
+        repo.path(),
+        &[
+            "-c",
+            "user.name=Author Alias",
+            "-c",
+            "user.email=alias@example.com",
+            "commit",
+            "--allow-empty",
+            "--quiet",
+            "-m",
+            "HEAD",
+        ],
+    );
+    fs::write(
+        repo.path().join(".mailmap"),
+        "Canonical Author <canonical@example.com> <alias@example.com>\n",
+    )
+    .expect("mailmap should be written");
+
+    let (_, contributors, commit) = load_repository(repo.path()).expect("repository should load");
+
+    assert_eq!(commit.author_email, "canonical@example.com");
+    assert_eq!(
+        contributors,
+        vec![Contributor {
+            name: "Test Author".to_owned(),
+            email: "author@example.com".to_owned(),
+            commits: 1,
+        }]
+    );
 }
 
 #[test]

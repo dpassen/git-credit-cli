@@ -150,13 +150,8 @@ fn git_path(dir: &Path, name: &str) -> anyhow::Result<PathBuf> {
     }
 }
 
-pub fn discover_contributors(dir: &Path, head_oid: &str) -> anyhow::Result<Vec<Contributor>> {
-    let head_author_email = git_output_lossy(
-        dir,
-        &["show", "--no-patch", "--format=%aE", head_oid],
-        "could not read HEAD author",
-    )?;
-    let head_author_email = head_author_email.trim();
+pub fn discover_contributors(dir: &Path, excluded_email: &str) -> anyhow::Result<Vec<Contributor>> {
+    let excluded_email = excluded_email.trim();
     let output = git_output_lossy(
         dir,
         &["shortlog", "--summary", "--numbered", "--email", "--all"],
@@ -167,7 +162,7 @@ pub fn discover_contributors(dir: &Path, head_oid: &str) -> anyhow::Result<Vec<C
         output
             .lines()
             .filter_map(parse_shortlog_line)
-            .filter(|identity| !identity.email.eq_ignore_ascii_case(head_author_email)),
+            .filter(|identity| !identity.email.eq_ignore_ascii_case(excluded_email)),
     ))
 }
 
