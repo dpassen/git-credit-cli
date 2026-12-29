@@ -3,6 +3,7 @@ use std::{
     collections::BTreeSet,
     fmt::Write as _,
     io::{IsTerminal, stdin, stdout},
+    ops::Range,
 };
 
 use anyhow::{Context, bail};
@@ -82,6 +83,7 @@ struct Picker<'a> {
     query: String,
     matches: Vec<usize>,
     cursor: usize,
+    scroll_offset: usize,
     selected: BTreeSet<usize>,
     matcher: Matcher,
     match_scores: Vec<(usize, u32)>,
@@ -97,6 +99,7 @@ impl<'a> Picker<'a> {
             query: String::new(),
             matches: Vec::new(),
             cursor: 0,
+            scroll_offset: 0,
             selected: BTreeSet::new(),
             matcher: Matcher::new(Config::DEFAULT),
             match_scores: Vec::new(),
@@ -186,6 +189,7 @@ impl<'a> Picker<'a> {
 
     fn refilter(&mut self) {
         self.cursor = 0;
+        self.scroll_offset = 0;
         self.matches.clear();
         self.match_scores.clear();
 
@@ -225,14 +229,27 @@ impl<'a> Picker<'a> {
             .extend(self.match_scores.iter().map(|(index, _)| index));
     }
 
-    fn render(&self, frame: &mut Frame, target: &Target<'_>, commit: &CommitInfo) {
+    fn visible_match_range(&mut self, height: usize) -> Range<usize> {
+        if height == 0 {
+            return 0..0;
+        }
+
+        // Keep the cursor visible without scrolling past the last full page.
+        let min_offset = (self.cursor + 1).saturating_sub(height);
+        let max_offset = self.cursor.min(self.matches.len().saturating_sub(height));
+        self.scroll_offset = self.scroll_offset.clamp(min_offset, max_offset);
+
+        self.scroll_offset..(self.scroll_offset + height).min(self.matches.len())
+    }
+
+    fn render(&mut self, frame: &mut Frame, target: &Target<'_>, commit: &CommitInfo) {
         match self.view {
             View::Picker => self.render_picker(frame, target, commit),
             View::Confirmation => self.render_confirmation(frame, target),
         }
     }
 
-    fn render_picker(&self, frame: &mut Frame, target: &Target<'_>, commit: &CommitInfo) {
+    fn render_picker(&mut self, frame: &mut Frame, target: &Target<'_>, commit: &CommitInfo) {
         let message_height = frame.area().height.saturating_sub(8).min(8);
         let [header_area, message_area, search_area, list_area, help_area] = Layout::vertical([
             Constraint::Length(1),
@@ -266,7 +283,17 @@ impl<'a> Picker<'a> {
             .block(Block::bordered().title(" Search contributors "));
         frame.render_widget(search, search_area);
 
-        let items = self.matches.iter().map(|index| {
+        let block = Block::bordered().title(format!(
+            " Contributors ({}/{}) ",
+            self.matches.len(),
+            self.contributors.len()
+        ));
+        // Each sanitized contributor row takes up exactly one terminal line.
+        let visible = self.visible_match_range(usize::from(block.inner(list_area).height));
+        let selected_row = visible
+            .contains(&self.cursor)
+            .then(|| self.cursor - visible.start);
+        let items = self.matches[visible].iter().map(|index| {
             let contributor = &self.contributors[*index];
             let marker = if self.selected.contains(index) {
                 "[x]"
@@ -281,15 +308,10 @@ impl<'a> Picker<'a> {
             ))
         });
         let list = List::new(items)
-            .block(Block::bordered().title(format!(
-                " Contributors ({}/{}) ",
-                self.matches.len(),
-                self.contributors.len()
-            )))
+            .block(block)
             .highlight_symbol("› ")
             .highlight_style(Style::new().add_modifier(Modifier::REVERSED));
-        let mut list_state =
-            ListState::default().with_selected((!self.matches.is_empty()).then_some(self.cursor));
+        let mut list_state = ListState::default().with_selected(selected_row);
         frame.render_stateful_widget(list, list_area, &mut list_state);
 
         frame.render_widget(
