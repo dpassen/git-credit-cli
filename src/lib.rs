@@ -3,6 +3,7 @@ mod git_app;
 mod jj;
 mod jj_app;
 mod model;
+mod process;
 mod summary;
 mod trailers;
 mod tui;

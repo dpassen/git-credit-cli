@@ -1,13 +1,15 @@
 use std::{
     collections::HashMap,
-    io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 use anyhow::{Context, bail};
 
-use crate::model::{CommitInfo, Contributor, group_counted_identities};
+use crate::{
+    model::{CommitInfo, Contributor, group_counted_identities},
+    process::{ensure_success, output_with_input},
+};
 
 const REVISION_TEMPLATE: &str = r#"commit_id ++ "\0" ++ change_id ++ "\0" ++ if(immutable, "true", "false") ++ "\0" ++ description ++ "\0" ++ author.name() ++ "\0" ++ author.email() ++ "\0""#;
 const CONTRIBUTORS_TEMPLATE: &str = r#"author.name() ++ "\0" ++ author.email() ++ "\0" ++ committer.name() ++ "\0" ++ committer.email() ++ "\0""#;
@@ -86,21 +88,8 @@ pub(crate) fn describe(dir: &Path, target: &Target, message: &[u8]) -> anyhow::R
     let mut command = jj_command(dir);
     command
         .args(["describe", "--stdin", "-r"])
-        .arg(&target.commit_id)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-
-    let mut child = command.spawn().context("failed to run jj describe")?;
-    let write_result = child
-        .stdin
-        .take()
-        .context("failed to open jj describe stdin")?
-        .write_all(message);
-    let output = child
-        .wait_with_output()
-        .context("failed to wait for jj describe")?;
-    write_result.context("failed to write commit message to jj describe")?;
+        .arg(&target.commit_id);
+    let output = output_with_input(&mut command, message, "jj describe")?;
     ensure_success(output, "could not describe target")?;
 
     let rewritten =
@@ -291,21 +280,6 @@ fn run_jj(dir: &Path, args: &[&str], failure: &str) -> anyhow::Result<Output> {
         .output()
         .with_context(|| format!("failed to run jj {}", args.join(" ")))?;
     ensure_success(output, failure)
-}
-
-fn ensure_success(output: Output, failure: &str) -> anyhow::Result<Output> {
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-
-        if stderr.is_empty() {
-            bail!("{failure}");
-        }
-
-        bail!("{failure}: {stderr}");
-    }
-
-    Ok(output)
 }
 
 #[cfg(test)]

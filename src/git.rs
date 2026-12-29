@@ -1,12 +1,14 @@
 use std::{
-    io::Write,
     path::Path,
-    process::{Command, Output, Stdio},
+    process::{Command, Output},
 };
 
 use anyhow::{Context, bail};
 
-use crate::model::{CommitInfo, Contributor, consolidate_contributors};
+use crate::{
+    model::{CommitInfo, Contributor, consolidate_contributors},
+    process::{ensure_success, output_with_input},
+};
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct Head {
@@ -20,19 +22,7 @@ fn run_git(dir: &Path, args: &[&str], failure: &str) -> anyhow::Result<Output> {
         .current_dir(dir)
         .output()
         .with_context(|| format!("failed to run git {}", args.join(" ")))?;
-
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr);
-        let stderr = stderr.trim();
-
-        if stderr.is_empty() {
-            bail!("{failure}");
-        }
-
-        bail!("{failure}: {stderr}");
-    }
-
-    Ok(output)
+    ensure_success(output, failure)
 }
 
 fn git_output_bytes(dir: &Path, args: &[&str], failure: &str) -> anyhow::Result<Vec<u8>> {
@@ -212,7 +202,8 @@ pub fn read_commit_info(dir: &Path, oid: &str) -> anyhow::Result<CommitInfo> {
 }
 
 pub fn amend_head(dir: &Path, message: &[u8]) -> anyhow::Result<String> {
-    let mut child = Command::new("git")
+    let mut command = Command::new("git");
+    command
         .args([
             "commit",
             "--amend",
@@ -221,21 +212,8 @@ pub fn amend_head(dir: &Path, message: &[u8]) -> anyhow::Result<String> {
             "--file=-",
             "--cleanup=verbatim",
         ])
-        .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .context("failed to run git commit --amend")?;
-    let write_result = child
-        .stdin
-        .take()
-        .context("failed to open git commit --amend stdin")?
-        .write_all(message);
-    let output = child
-        .wait_with_output()
-        .context("failed to wait for git commit --amend")?;
-    write_result.context("failed to write commit message to git commit --amend")?;
+        .current_dir(dir);
+    let output = output_with_input(&mut command, message, "git commit --amend")?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
